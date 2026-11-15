@@ -931,42 +931,60 @@ router.post('/admin/download', protectAdmin, async (req, res) => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Products');
     sheet.columns = [
-      { header: 'Product Name', key: 'name', width: 30 },
-      { header: 'Brand', key: 'brand', width: 20 },
-      { header: 'Category', key: 'category', width: 20 },
-      { header: 'Subcategory', key: 'subcategory', width: 20 },
-      { header: 'HSN Code', key: 'hsnCode', width: 15 },
-      { header: 'Access Level', key: 'accessLevel', width: 15 },
-      { header: 'Status', key: 'status', width: 12 },
-      { header: 'Variant Name', key: 'variantName', width: 20 },
-      { header: 'Stock', key: 'stock', width: 10 },
-      { header: 'Unit', key: 'unit', width: 10 },
-      { header: 'List Price', key: 'listPrice', width: 12 },
-      { header: 'Discount %', key: 'discountPercent', width: 12 },
-      { header: 'Final Price', key: 'finalPrice', width: 12 },
-      { header: 'GST %', key: 'gstPercent', width: 10 },
-      { header: 'Primary Threshold', key: 'primaryThreshold', width: 18 },
-      { header: 'Secondary Threshold', key: 'secondaryThreshold', width: 20 },
-      { header: 'Tertiary Threshold', key: 'tertiaryThreshold', width: 18 },
+      { header: 'Product Name (max 100 characters)', key: 'name', width: 32 },
+      { header: 'Product Image1 Url', key: 'image1', width: 40 },
+      { header: 'Product Image2 Url', key: 'image2', width: 40 },
+      { header: 'Product Image3 Url', key: 'image3', width: 40 },
+      { header: 'Product Image4 Url', key: 'image4', width: 40 },
+      { header: 'Product Description (max 4000 characters)', key: 'description', width: 50 },
+      { header: 'Product Price (max 10 Digits)', key: 'price', width: 18 },
+      { header: 'Product Unit Type', key: 'unit', width: 18 },
+      { header: 'Product Minimum Order  Quantity (max 10 Digits)', key: 'minimumOrderQuantity', width: 34 },
+      { header: 'Product Group Name', key: 'groupName', width: 24 },
     ];
 
     sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE26A26' } };
 
+    const protocol = (req.get('x-forwarded-proto') || req.protocol).split(',')[0].trim();
+    const imageBaseUrl = `${protocol}://${req.get('host')}`;
+    const toImageHyperlink = imagePath => {
+      if (!imagePath) return '';
+      const url = /^https?:\/\//i.test(imagePath)
+        ? imagePath
+        : `${imageBaseUrl}${imagePath.startsWith('/') ? '' : '/'}${imagePath}`;
+      return { text: url, hyperlink: url };
+    };
+
     products.forEach(p => {
-      if (!p.variants.length) {
-        sheet.addRow({ name: p.name, brand: p.brand?.name, category: p.category?.name, subcategory: p.subcategory?.name, hsnCode: p.hsnCode, accessLevel: p.accessLevel, status: p.status });
-      } else {
-        p.variants.forEach(v => {
-          sheet.addRow({
-            name: p.name, brand: p.brand?.name, category: p.category?.name, subcategory: p.subcategory?.name,
-            hsnCode: p.hsnCode, accessLevel: p.accessLevel, status: p.status,
-            variantName: v.name, stock: v.stock, unit: v.unit, listPrice: v.listPrice,
-            discountPercent: v.discountPercent, finalPrice: v.finalPrice, gstPercent: v.gstPercent,
-            primaryThreshold: v.primaryThreshold, secondaryThreshold: v.secondaryThreshold, tertiaryThreshold: v.tertiaryThreshold,
-          });
+      const descriptions = (p.descriptions || [])
+        .flatMap(description => [description.heading, description.subHeading, description.paragraph])
+        .filter(Boolean)
+        .join('\n')
+        .slice(0, 4000);
+      const productImages = Array.isArray(p.images) ? p.images : [];
+      const variants = p.variants?.length ? p.variants : [null];
+
+      variants.forEach(variant => {
+        const variantImages = Array.isArray(variant?.images) && variant.images.length
+          ? variant.images
+          : productImages;
+        const imageValues = Array.from({ length: 4 }, (_, index) =>
+          toImageHyperlink(variantImages.length ? variantImages[index % variantImages.length] : '')
+        );
+        sheet.addRow({
+          name: String(p.name || '').slice(0, 100),
+          image1: imageValues[0],
+          image2: imageValues[1],
+          image3: imageValues[2],
+          image4: imageValues[3],
+          description: descriptions,
+          price: variant?.listPrice ?? '',
+          unit: variant?.unit ?? '',
+          minimumOrderQuantity: 1000,
+          groupName: p.category?.name || '',
         });
-      }
+      });
     });
 
     const filePath = path.join(__dirname, '../uploads/temp', `products-${Date.now()}.xlsx`);
