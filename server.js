@@ -114,9 +114,7 @@ mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/basava-mart
       Category.updateMany({ accessLevel: { $exists: false } }, { $set: { accessLevel: 'both' } }),
       Subcategory.updateMany({ accessLevel: { $exists: false } }, { $set: { accessLevel: 'both' } }),
     ]).catch(err => console.error('Access level backfill error:', err.message));
-    server.listen(process.env.PORT || 5000, () => {
-      console.log(`Server running on port ${process.env.PORT || 5000}`);
-    });
+    server.listen(process.env.PORT);
   })
   .catch((err) => {
     console.error('MongoDB connection error:', err);
