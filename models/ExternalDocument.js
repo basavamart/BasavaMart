@@ -12,6 +12,18 @@ const externalDocumentSchema = new mongoose.Schema({
     mimeType: { type: String, default: '' },
     size: { type: Number, default: 0 },
   }],
+  products: [{
+    name: { type: String, default: '' },
+    images: [{
+      originalName: { type: String, default: '' },
+      url: { type: String, required: true },
+      mimeType: { type: String, default: '' },
+      size: { type: Number, default: 0 },
+    }],
+    variantName: { type: String, default: '' },
+    unit: { type: String, default: '' },
+    price: { type: Number, min: 0, default: null },
+  }],
   allowDownload: { type: Boolean, default: false },
   blurContent: { type: Boolean, default: false },
   status: { type: String, enum: ['published', 'draft'], default: 'published' },

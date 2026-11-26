@@ -54,9 +54,67 @@ const readExistingDocumentIds = (value) => {
   return ids;
 };
 
+const readProducts = (value) => {
+  if (value === undefined) return null;
+  const products = JSON.parse(value);
+  if (!Array.isArray(products)) throw new Error('Invalid products list');
+  return products;
+};
+
 const isAllowedLogo = (file) => file
   && ['.png', '.jpg', '.jpeg', '.webp'].includes(path.extname(file.originalname).toLowerCase())
   && file.mimetype.startsWith('image/');
+
+const isAllowedProductImage = (file) => file
+  && ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(path.extname(file.originalname).toLowerCase())
+  && file.mimetype.startsWith('image/');
+
+const buildProducts = (products, files, existingImages) => {
+  const usedFileIndexes = new Set();
+  const normalized = products.map((product) => {
+    if (!product || typeof product !== 'object' || Array.isArray(product)) {
+      throw new Error('Invalid product entry');
+    }
+    const imageUrls = Array.isArray(product.imageUrls) ? product.imageUrls : [];
+    const imageIndexes = Array.isArray(product.imageFileIndexes) ? product.imageFileIndexes : [];
+    if (imageUrls.length + imageIndexes.length > 5) {
+      throw new Error('A maximum of 5 images is allowed per product');
+    }
+    if (imageUrls.some((url) => typeof url !== 'string' || !existingImages.has(url))) {
+      throw new Error('Invalid existing product images');
+    }
+    const images = imageUrls.map((url) => existingImages.get(url));
+    imageIndexes.forEach((index) => {
+      if (!Number.isInteger(index) || index < 0 || index >= files.length || usedFileIndexes.has(index)) {
+        throw new Error('Invalid product image selection');
+      }
+      const file = files[index];
+      if (!isAllowedProductImage(file)) throw new Error('Upload a PNG, JPG, JPEG, WEBP, or GIF product image');
+      usedFileIndexes.add(index);
+      images.push({
+        originalName: file.originalname,
+        url: fileUrl(file.filename),
+        mimeType: file.mimetype,
+        size: file.size,
+      });
+    });
+    const price = product.price === '' || product.price === null || product.price === undefined
+      ? null
+      : Number(product.price);
+    if (price !== null && (!Number.isFinite(price) || price < 0)) {
+      throw new Error('Product price must be a non-negative number');
+    }
+    return {
+      name: String(product.name || '').trim(),
+      images,
+      variantName: String(product.variantName || '').trim(),
+      unit: String(product.unit || '').trim(),
+      price,
+    };
+  });
+  if (usedFileIndexes.size !== files.length) throw new Error('One or more product images were not assigned');
+  return normalized;
+};
 
 router.get('/admin/all', protectAdmin, async (req, res) => {
   try {
@@ -83,7 +141,7 @@ router.get('/files/:filename', async (req, res) => {
     const filename = path.basename(req.params.filename);
     const url = fileUrl(filename);
     const record = await ExternalDocument.exists({
-      $or: [{ brandLogo: url }, { 'documents.url': url }],
+      $or: [{ brandLogo: url }, { 'documents.url': url }, { 'products.images.url': url }],
     });
     if (!record) return res.status(404).json({ success: false, message: 'File not found' });
 
@@ -132,6 +190,17 @@ router.post('/', protectAdmin, parseExternalDocumentFiles, async (req, res) => {
     }
 
     const documents = req.files?.documents || [];
+    let products;
+    try {
+      products = buildProducts(
+        readProducts(req.body.products) || [],
+        req.files?.productImages || [],
+        new Map()
+      );
+    } catch (error) {
+      await removeUploadedFiles(uploadedFiles);
+      return res.status(400).json({ success: false, message: error.message });
+    }
     const record = await ExternalDocument.create({
       slug: await makeSlug(brandName),
       brandName,
@@ -144,6 +213,7 @@ router.post('/', protectAdmin, parseExternalDocumentFiles, async (req, res) => {
         mimeType: file.mimetype,
         size: file.size,
       })),
+      products,
       allowDownload: req.body.allowDownload === 'true',
       blurContent: req.body.blurContent === 'true',
       status: req.body.status === 'draft' ? 'draft' : 'published',
@@ -201,21 +271,50 @@ router.put('/:id', protectAdmin, parseExternalDocumentFiles, async (req, res) =>
       return res.status(400).json({ success: false, message: 'A maximum of 3 documents is allowed' });
     }
 
+    let submittedProducts;
+    try {
+      submittedProducts = readProducts(req.body.products);
+    } catch (error) {
+      await removeUploadedFiles(uploadedFiles);
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    let products = record.products || [];
+    if (submittedProducts !== null) {
+      const existingProductImages = new Map(
+        (record.products || []).flatMap((product) => product.images.map((image) => [image.url, image]))
+      );
+      try {
+        products = buildProducts(submittedProducts, req.files?.productImages || [], existingProductImages);
+      } catch (error) {
+        await removeUploadedFiles(uploadedFiles);
+        return res.status(400).json({ success: false, message: error.message });
+      }
+    } else if ((req.files?.productImages || []).length) {
+      await removeUploadedFiles(uploadedFiles);
+      return res.status(400).json({ success: false, message: 'Product details are required for uploaded images' });
+    }
+
     const oldLogo = record.brandLogo;
     const retainedUrls = new Set(documents.map((document) => document.url));
     const removedUrls = record.documents.filter((document) => !retainedUrls.has(document.url)).map((document) => document.url);
+    const retainedProductImageUrls = new Set(products.flatMap((product) => product.images.map((image) => image.url)));
+    const removedProductImageUrls = (record.products || [])
+      .flatMap((product) => product.images)
+      .filter((image) => !retainedProductImageUrls.has(image.url))
+      .map((image) => image.url);
     record.brandName = brandName;
     record.brandLogo = newLogo ? fileUrl(newLogo.filename) : oldLogo;
     record.brandDescription = String(req.body.brandDescription || '').trim();
     record.heading = String(req.body.heading || '').trim();
     record.documents = documents;
+    record.products = products;
     record.allowDownload = req.body.allowDownload === 'true';
     record.blurContent = req.body.blurContent === 'true';
     if (req.body.status === 'draft' || req.body.status === 'published') record.status = req.body.status;
     await record.save();
 
     if (newLogo) await removeStoredUrl(oldLogo);
-    await Promise.all(removedUrls.map(removeStoredUrl));
+    await Promise.all([...removedUrls, ...removedProductImageUrls].map(removeStoredUrl));
     res.json({ success: true, record });
   } catch (error) {
     await removeUploadedFiles(uploadedFiles);
@@ -247,6 +346,7 @@ router.delete('/:id', protectAdmin, async (req, res) => {
     await Promise.all([
       removeStoredUrl(record.brandLogo),
       ...record.documents.map((document) => removeStoredUrl(document.url)),
+      ...(record.products || []).flatMap((product) => product.images.map((image) => removeStoredUrl(image.url))),
     ]);
     res.json({ success: true, message: 'External page deleted' });
   } catch (error) {

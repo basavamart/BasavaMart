@@ -18,12 +18,16 @@ const upload = multer({
   storage,
   limits: {
     fileSize: 100 * 1024 * 1024,
-    files: 4,
+    files: 304,
   },
 });
 
 const parseExternalDocumentFiles = (req, res, next) => {
-  upload.fields([{ name: 'logo', maxCount: 1 }, { name: 'documents', maxCount: 3 }])(
+  upload.fields([
+    { name: 'logo', maxCount: 1 },
+    { name: 'documents', maxCount: 3 },
+    { name: 'productImages', maxCount: 300 },
+  ])(
     req,
     res,
     (error) => {
